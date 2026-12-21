@@ -5381,6 +5381,44 @@ func TestResolveCodexCommandUsesModelSettings(t *testing.T) {
 	}
 }
 
+func TestResolveLanaCommandUsesModelSettings(t *testing.T) {
+	command, err := resolveAgentCommand("lana", agentSettings{LanaModel: "lana-1", LanaReasoning: "high", CodexModel: "gpt-5.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"lana exec",
+		"--sandbox workspace-write",
+		"--skip-git-repo-check",
+		`-c 'sandbox_workspace_write.writable_roots=[".agents"]'`,
+		"-m 'lana-1'",
+		"-c 'model_reasoning_effort=\"high\"'",
+	} {
+		if !strings.Contains(command, want) {
+			t.Fatalf("lana command missing %q:\n%s", want, command)
+		}
+	}
+	if strings.Contains(command, "gpt-5.5") {
+		t.Fatalf("lana command used Codex settings:\n%s", command)
+	}
+	settings := roleSettings(roleConfig{Provider: "lana", Model: "lana-2", Reasoning: "low"}, agentSettings{})
+	if effectiveModelSetting("lana", settings) != "lana-2" || effectiveReasoningSetting("lana", settings) != "low" {
+		t.Fatalf("lana role settings: %+v", settings)
+	}
+	output := "lana\nworking\ntokens used\n1,024\nFinal lana reply"
+	if got := cleanInteractiveAgentOutput("lana", output); got != "Final lana reply" {
+		t.Fatalf("lana output cleaning = %q", got)
+	}
+	// Without a reply after the usage line, cleaning falls back to the lana marker.
+	output = "workdir: /tmp/x\nmodel: auto\nlana\nFallback lana reply"
+	if got := cleanInteractiveAgentOutput("lana", output); got != "Fallback lana reply" {
+		t.Fatalf("lana fallback cleaning = %q", got)
+	}
+	if !codexStyleAgent(" lana ") || codexStyleAgent("claude") {
+		t.Fatal("codexStyleAgent mismatch")
+	}
+}
+
 func TestResolveAgentCommandUsesProviderModelSettings(t *testing.T) {
 	claudeCommand, err := resolveAgentCommand("claude", agentSettings{ClaudeModel: "opus", ClaudeEffort: "xhigh"})
 	if err != nil {

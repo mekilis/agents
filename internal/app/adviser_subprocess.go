@@ -29,13 +29,16 @@ func resolveAdviserCommand(a adviserInvocation, prompt, promptPath string) []str
 	var argv []string
 	modelFlag, promptFlag := "--model", "--"
 	switch a.Provider {
-	case "codex":
-		argv = []string{"codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only"}
+	case "codex", "lana":
+		argv = []string{a.Provider, "exec", "--skip-git-repo-check", "--sandbox", "read-only"}
 		modelFlag = "-m"
 	case "claude":
-		argv = []string{"claude", "-p", "--permission-mode", "plan", "--tools", ""}
+		// Read-only tools; skip the workspace's own settings, hooks and MCP servers.
+		argv = []string{"claude", "-p", "--permission-mode", "plan", "--tools", "Read,Grep,Glob",
+			"--setting-sources", "user", "--strict-mcp-config"}
 	case "cursor":
-		argv = []string{"agent", "-p", "--output-format", "stream-json", "--stream-partial-output"}
+		// The workspace is new to Cursor in headless runs; ask mode keeps it read-only.
+		argv = []string{"agent", "-p", "--trust", "--mode", "ask", "--output-format", "stream-json", "--stream-partial-output"}
 	case "gemini":
 		argv = []string{"gemini", "--skip-trust"}
 		promptFlag = "--prompt"
@@ -46,7 +49,7 @@ func resolveAdviserCommand(a adviserInvocation, prompt, promptPath string) []str
 	if a.Model != "" {
 		argv = append(argv, modelFlag, a.Model)
 	}
-	if a.Provider == "codex" && a.Reasoning != "" {
+	if (a.Provider == "codex" || a.Provider == "lana") && a.Reasoning != "" {
 		argv = append(argv, "-c", "model_reasoning_effort="+quoteTOMLString(a.Reasoning))
 	}
 	if a.Provider == "claude" && a.Reasoning != "" {
@@ -135,7 +138,12 @@ func adviserSandboxArgs(roots []string, scratch string) ([]string, error) {
 		for _, root := range roots {
 			args = append(args, "--ro-bind", root, root)
 		}
-		return append(args, "--bind", scratch, scratch, "--chdir", scratch, "--"), nil
+		// roots[0] is the workspace: advisers start there, read-only.
+		dir := scratch
+		if len(roots) > 0 {
+			dir = roots[0]
+		}
+		return append(args, "--bind", scratch, scratch, "--chdir", dir, "--"), nil
 	default:
 		return nil, errAdviserIsolationUnavailable
 	}
@@ -174,7 +182,9 @@ func executeSubprocessAdviser(ctx context.Context, cwd string, a adviserInvocati
 	}
 	build := func(ctx context.Context, argv []string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, wrapper[0], append(append([]string{}, wrapper[1:]...), argv...)...)
-		cmd.Dir = scratch
+		// Advisers read the workspace from its root; the sandbox denies writes
+		// there, so their temporary files go to scratch through TMPDIR.
+		cmd.Dir = workspace
 		configureManagedProcess(cmd)
 		cmd.Cancel = func() error { return killManagedProcess(cmd) }
 		cmd.WaitDelay = 500 * time.Millisecond

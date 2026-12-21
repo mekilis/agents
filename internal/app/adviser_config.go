@@ -150,7 +150,7 @@ func adviserDriver(name string) string {
 		return "cursor"
 	case "agy", "antigravity":
 		return "agy"
-	case "codex", "claude", "gemini":
+	case "codex", "claude", "gemini", "lana":
 		return strings.ToLower(strings.TrimSpace(name))
 	default:
 		return ""
@@ -191,6 +191,9 @@ func resolveAdviserInvocation(cfg config, rc roleConfig) (adviserInvocation, err
 		case "codex":
 			a.Model = firstNonEmpty(model, s.CodexModel, s.Model)
 			a.Reasoning = firstNonEmpty(reasoning, s.CodexReasoning, s.Reasoning)
+		case "lana":
+			a.Model = firstNonEmpty(model, s.LanaModel)
+			a.Reasoning = firstNonEmpty(reasoning, s.LanaReasoning)
 		case "claude":
 			a.Model = firstNonEmpty(model, s.ClaudeModel)
 			a.Reasoning = firstNonEmpty(reasoning, s.ClaudeEffort)

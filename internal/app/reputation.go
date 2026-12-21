@@ -58,7 +58,7 @@ func validRatedAdviser(a adviserIdentity) bool {
 		return a.Reasoning == "" && adviserEndpointID.MatchString(a.Endpoint)
 	}
 	return adviserDriver(a.Provider) == a.Provider && a.Provider != "" && a.Endpoint == "" &&
-		(a.Reasoning == "" || a.Provider == "codex" || a.Provider == "claude")
+		(a.Reasoning == "" || a.Provider == "codex" || a.Provider == "lana" || a.Provider == "claude")
 }
 
 func validAdviserKey(key string) bool {

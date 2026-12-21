@@ -263,7 +263,7 @@ func executeAdviserRound(ctx context.Context, cwd string, proposer adviserInvoca
 	round := reputationRound{Version: 1, ID: response.RoundID, ProposalID: response.ProposalID, Proposer: proposer.adviserIdentity, Outcome: "clean"}
 	for _, c := range critics {
 		result := adviserCritiqueResult{Critic: c.adviserIdentity}
-		criticPrompt := fmt.Sprintf("Independently critique the proposal against the request. Return one agents-critique JSON fenced block. Use verdict clean with findings [] or verdict findings with concrete flaws. Each finding must have severity low, medium or high, text, and evidence. Include all these fields and copy the three binding IDs exactly.\n%s\n\n%s\n\nProposal:\n%s",
+		criticPrompt := fmt.Sprintf("Independently critique the proposal against the request. Return exactly one JSON fenced block: open it with a line containing only ```agents-critique and close it with ```. Use verdict clean with findings [] or verdict findings with concrete flaws. Each finding must have severity low, medium or high, text, and evidence. Include all these fields and copy the three binding IDs exactly.\n%s\n\n%s\n\nProposal:\n%s",
 			critiqueTemplate(round, c.ID), contextPrompt, proposal)
 		output, err := execute(ctx, cwd, c, criticPrompt)
 		if errors.Is(err, errAdviserIsolationUnavailable) {
@@ -315,33 +315,44 @@ func parseAdviserCritique(output string, round reputationRound, critic string, a
 	var critique adviserCritique
 	text := strings.TrimSpace(output)
 	invalid := fmt.Errorf("invalid agents-critique")
-	remaining := text
+	// Collect fenced blocks. An opening fence may end a line of prose, because
+	// some CLIs join their text segments without a newline. A lone ```json
+	// block is accepted when the critic used the wrong fence label.
+	blocks := map[string][]string{}
+	open := ""
 	var block strings.Builder
-	found, inside := false, false
+	remaining := text
 	for remaining != "" {
 		var line string
 		line, remaining, _ = strings.Cut(remaining, "\n")
-		switch strings.TrimSpace(line) {
-		case "```agents-critique":
-			if found {
-				return critique, invalid
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case open == "":
+			for _, fence := range []string{"```agents-critique", "```json"} {
+				if strings.HasSuffix(trimmed, fence) {
+					open = fence
+					block.Reset()
+				}
 			}
-			found, inside = true, true
-		case "```":
-			inside = false
+		case trimmed == "```":
+			blocks[open] = append(blocks[open], block.String())
+			open = ""
 		default:
-			if inside {
-				block.WriteString(line)
-				block.WriteByte('\n')
-			}
+			block.WriteString(line)
+			block.WriteByte('\n')
 		}
 	}
-	if inside {
+	if open != "" {
 		return critique, invalid
 	}
-	if found {
-		text = block.String()
-	} else if !allowRaw || !strings.HasPrefix(text, "{") {
+	switch critiques, jsonBlocks := blocks["```agents-critique"], blocks["```json"]; {
+	case len(critiques) == 1:
+		text = critiques[0]
+	case len(critiques) > 1:
+		return critique, invalid
+	case len(jsonBlocks) == 1:
+		text = jsonBlocks[0]
+	case len(jsonBlocks) > 1 || !allowRaw || !strings.HasPrefix(text, "{"):
 		return critique, invalid
 	}
 	if err := decodeAdviserJSON([]byte(text), &critique); err != nil {

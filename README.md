@@ -257,6 +257,16 @@ agents advise ratings
 agents advise ratings --json
 ```
 
+Advisers run from the workspace root and can read it, but the OS sandbox denies
+writes to the workspace, `.agents/` and Git metadata; their temporary files go
+to a scratch directory. Because they start in the workspace, a provider CLI may
+load that workspace's own configuration (Claude advisers skip project settings
+and MCP servers); this is one reason `agents advise` requires a trusted
+workspace. A verifiable identity needs a built-in provider and an
+explicit model, so set `model` on each adviser; `cmd` advisers stay unrated.
+`lana` (Lana CLI) is configured like `codex`, with `lana_model` and
+`lana_reasoning` settings.
+
 A scored round needs at least two verifiable adviser identities. Clean peer
 critiques raise the proposer's rating; proposal-linked findings lower it.
 Standings live under `.agents/reputation/` (gitignored) and survive
@@ -386,8 +396,8 @@ provider artifacts under `.agents/runs/`: prompts in `prompts/` and raw live
 logs in `logs/`. Those logs are for debugging provider behavior; the native
 watch path is the cleaned task run activity. The run log launch marker records
 the role, agent, model, and reasoning setting. Built-in agent names are
-`cursor`, `cursor-agent`, `agent`, `codex`, `claude`, `gemini`, `agy`, and
-`antigravity`. Custom commands can include `{prompt_file}`:
+`cursor`, `cursor-agent`, `agent`, `codex`, `lana`, `claude`, `gemini`, `agy`,
+and `antigravity`. Custom commands can include `{prompt_file}`:
 
 ```bash
 tail -f .agents/runs/logs/2026-06-05T120000Z-implementer.log
@@ -425,8 +435,8 @@ roles:
 ```
 
 Providers are named by who runs them or how Agents reaches them. Built-in
-provider names are `cursor`, `cursor-agent`, `agent`, `codex`, `claude`,
-`gemini`, `agy`, and `antigravity`; local OpenAI-compatible providers such as
+provider names are `cursor`, `cursor-agent`, `agent`, `codex`, `lana`,
+`claude`, `gemini`, `agy`, and `antigravity`; local OpenAI-compatible providers such as
 `lmstudio` and `ollama` can be used
 for coordinator preflight and as reviewer list items. Models and
 provider-specific settings live under `providers`; use `type:

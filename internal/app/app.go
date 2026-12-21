@@ -119,7 +119,7 @@ type reviewConfig struct {
 }
 
 // roleConfig holds who plays a role. Provider is a provider-map key or built-in
-// agent name (cursor, cursor-agent, agent, codex, claude, gemini, agy, antigravity); Cmd is an advanced
+// agent name (cursor, cursor-agent, agent, codex, lana, claude, gemini, agy, antigravity); Cmd is an advanced
 // escape hatch containing {prompt_file}. Model and Reasoning override provider
 // settings for this role only.
 type roleConfig struct {
@@ -177,6 +177,8 @@ type agentSettings struct {
 	Reasoning              string
 	CodexModel             string
 	CodexReasoning         string
+	LanaModel              string
+	LanaReasoning          string
 	ClaudeModel            string
 	ClaudeEffort           string
 	CursorModel            string
@@ -727,6 +729,10 @@ func readConfig(cwd string) (config, error) {
 				cfg.Settings.CodexModel = value
 			case "codex_reasoning":
 				cfg.Settings.CodexReasoning = value
+			case "lana_model":
+				cfg.Settings.LanaModel = value
+			case "lana_reasoning":
+				cfg.Settings.LanaReasoning = value
 			case "claude_model":
 				cfg.Settings.ClaudeModel = value
 			case "claude_effort":
@@ -804,6 +810,13 @@ func providerSettings(pc providerConfig, settings agentSettings) agentSettings {
 		if reasoning != "" {
 			effective.CodexReasoning = reasoning
 		}
+	case "lana":
+		if model != "" {
+			effective.LanaModel = model
+		}
+		if reasoning != "" {
+			effective.LanaReasoning = reasoning
+		}
 	case "claude":
 		if model != "" {
 			effective.ClaudeModel = model
@@ -860,6 +873,13 @@ func roleSettings(rc roleConfig, settings agentSettings) agentSettings {
 		}
 		if reasoning != "" {
 			effective.CodexReasoning = reasoning
+		}
+	case "lana":
+		if model != "" {
+			effective.LanaModel = model
+		}
+		if reasoning != "" {
+			effective.LanaReasoning = reasoning
 		}
 	case "claude":
 		if model != "" {
@@ -2859,6 +2879,9 @@ settings:
   # Codex reasoning examples: minimal, low, medium, high, xhigh
   codex_model: ""
   codex_reasoning: ""
+  # Lana CLI: same model and reasoning settings as Codex; run 'lana --help' for choices.
+  lana_model: ""
+  lana_reasoning: ""
   # Claude Code: model names and aliases vary by account and CLI version.
   # Run 'claude --help' or use Claude's in-app model controls for current choices.
   # Claude effort: low, medium, high, xhigh, max; supported levels depend on the selected model.
@@ -2880,7 +2903,7 @@ providers:
     base_url: http://127.0.0.1:1234/v1
     model: google/gemma-3-4b
     timeout_ms: 800
-# Each role is a provider name (cursor, cursor-agent, agent, codex, claude, gemini, agy, antigravity)
+# Each role is a provider name (cursor, cursor-agent, agent, codex, lana, claude, gemini, agy, antigravity)
 # or a map with provider plus optional model/reasoning overrides. The reviewer
 # role can also be an ordered list, e.g.:
 #   reviewer:
@@ -5268,7 +5291,7 @@ func runConfiguredRoleItem(e env, state loopState, config config, rc roleConfig,
 	}
 	agentDesc := agentDescriptor(agent, effectiveSettings)
 	if options.Events != nil {
-		if !(options.CleanEventOutput && strings.EqualFold(agent, "codex")) {
+		if !(options.CleanEventOutput && codexStyleAgent(agent)) {
 			live = io.MultiWriter(live, &eventChunkWriter{events: options.Events, runID: artifacts.ID, role: state.NextRole})
 		}
 		options.Events(loopEvent{Event: "run_started", RunID: artifacts.ID, Role: state.NextRole, Agent: agentDesc})
@@ -5297,7 +5320,7 @@ func runConfiguredRoleItem(e env, state loopState, config config, rc roleConfig,
 	if err != nil {
 		return failRun(err)
 	}
-	if options.Events != nil && options.CleanEventOutput && strings.EqualFold(agent, "codex") {
+	if options.Events != nil && options.CleanEventOutput && codexStyleAgent(agent) {
 		if cleaned := cleanInteractiveAgentOutput(agent, output); strings.TrimSpace(cleaned) != "" {
 			options.Events(loopEvent{Event: "output", RunID: artifacts.ID, Role: state.NextRole, Chunk: cleaned + "\n"})
 		}
@@ -5349,6 +5372,17 @@ func resolveAgentCommand(agent string, settings agentSettings) (string, error) {
 		}
 		args = append(args, `"$(cat `+promptFileMarker+`)" < /dev/null`)
 		return strings.Join(args, " "), nil
+	case "lana":
+		// Lana CLI is a Codex fork with the same exec flags and sandbox rules.
+		args := []string{`lana exec --skip-git-repo-check --sandbox workspace-write -c 'sandbox_workspace_write.writable_roots=[".agents"]'`}
+		if model := strings.TrimSpace(settings.LanaModel); model != "" {
+			args = append(args, "-m "+shellQuote(model))
+		}
+		if reasoning := strings.TrimSpace(settings.LanaReasoning); reasoning != "" {
+			args = append(args, "-c "+shellQuote("model_reasoning_effort="+quoteTOMLString(reasoning)))
+		}
+		args = append(args, `"$(cat `+promptFileMarker+`)" < /dev/null`)
+		return strings.Join(args, " "), nil
 	case "claude":
 		args := []string{"claude -p --permission-mode acceptEdits"}
 		if strings.TrimSpace(settings.ClaudeModel) != "" {
@@ -5376,7 +5410,7 @@ func resolveAgentCommand(agent string, settings agentSettings) (string, error) {
 		args = append(args, `--print "$(cat `+promptFileMarker+`)"`)
 		return strings.Join(args, " "), nil
 	default:
-		return "", fmt.Errorf("unknown agent %q: use cursor, cursor-agent, agent, codex, claude, gemini, agy, antigravity, or a command containing %s", agent, promptFileMarker)
+		return "", fmt.Errorf("unknown agent %q: use cursor, cursor-agent, agent, codex, lana, claude, gemini, agy, antigravity, or a command containing %s", agent, promptFileMarker)
 	}
 }
 
@@ -6034,6 +6068,8 @@ func effectiveModelSetting(agent string, settings agentSettings) string {
 	switch strings.ToLower(strings.TrimSpace(agent)) {
 	case "codex":
 		return firstNonEmpty(settings.CodexModel, settings.Model)
+	case "lana":
+		return settings.LanaModel
 	case "claude":
 		return settings.ClaudeModel
 	case "cursor", "cursor-agent", "agent":
@@ -6051,11 +6087,19 @@ func effectiveReasoningSetting(agent string, settings agentSettings) string {
 	switch strings.ToLower(strings.TrimSpace(agent)) {
 	case "codex":
 		return firstNonEmpty(settings.CodexReasoning, settings.Reasoning)
+	case "lana":
+		return settings.LanaReasoning
 	case "claude":
 		return settings.ClaudeEffort
 	default:
 		return settings.Reasoning
 	}
+}
+
+// codexStyleAgent reports whether agent prints Codex exec output.
+func codexStyleAgent(agent string) bool {
+	agent = strings.TrimSpace(agent)
+	return strings.EqualFold(agent, "codex") || strings.EqualFold(agent, "lana")
 }
 
 func settingOrDefault(value string) string {
@@ -6075,8 +6119,8 @@ func cleanInteractiveAgentReply(agent, output string) interactiveAgentReply {
 		return interactiveAgentReply{}
 	}
 	reply := interactiveAgentReply{Usage: extractProviderUsage(text)}
-	if strings.EqualFold(strings.TrimSpace(agent), "codex") {
-		if cleaned := cleanCodexExecOutput(text); cleaned != "" {
+	if name := strings.ToLower(strings.TrimSpace(agent)); name == "codex" || name == "lana" {
+		if cleaned := cleanCodexExecOutput(text, name); cleaned != "" {
 			reply.Text = cleanAgentsCLIRecordOutput(cleaned)
 			return reply
 		}
@@ -6102,7 +6146,9 @@ func extractProviderUsage(output string) string {
 	return ""
 }
 
-func cleanCodexExecOutput(output string) string {
+// cleanCodexExecOutput extracts the final reply from Codex-style exec output;
+// header names the CLI's reply marker line ("codex" or "lana").
+func cleanCodexExecOutput(output, header string) string {
 	lines := strings.Split(output, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		if strings.TrimSpace(lines[i]) != "tok"+"ens used" {
@@ -6121,7 +6167,7 @@ func cleanCodexExecOutput(output string) string {
 		}
 	}
 	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.TrimSpace(lines[i]) != "codex" {
+		if strings.TrimSpace(lines[i]) != header {
 			continue
 		}
 		reply := strings.TrimSpace(strings.Join(lines[i+1:], "\n"))

@@ -293,6 +293,7 @@ func TestAdviserConfigAndInvocationIdentity(t *testing.T) {
 		{[]string{"agy", "antigravity"}, "agy", ""},
 		{[]string{"gemini"}, "gemini", ""},
 		{[]string{"codex"}, "codex", "HIGH"},
+		{[]string{"lana"}, "lana", "HIGH"},
 		{[]string{"claude"}, "claude", "HIGH"},
 		{[]string{"local"}, "openai-compat", ""},
 	} {
@@ -309,6 +310,16 @@ func TestAdviserConfigAndInvocationIdentity(t *testing.T) {
 					strings.Contains(command, "workspace-write") || strings.Contains(command, "acceptEdits") ||
 					strings.Contains(command, "auto_edit") || strings.Contains(command, "skip-permissions") {
 					t.Fatal(command)
+				}
+				for _, want := range map[string][]string{
+					"codex":  {"codex exec", "--sandbox read-only", "-c model_reasoning_effort=\"HIGH\""},
+					"lana":   {"lana exec", "--sandbox read-only", "-c model_reasoning_effort=\"HIGH\""},
+					"claude": {"--permission-mode plan", "--tools Read,Grep,Glob", "--setting-sources user", "--strict-mcp-config"},
+					"cursor": {"--trust", "--mode ask"},
+				}[a.Provider] {
+					if !strings.Contains(command, want) {
+						t.Fatalf("%s adviser command missing %q: %s", a.Provider, want, command)
+					}
 				}
 			}
 		}
@@ -358,6 +369,18 @@ func TestAdviserCritiqueRejectsInvalidContracts(t *testing.T) {
 	for _, output := range []string{valid, fenced, "Review follows.\r\n" + strings.ReplaceAll(fenced, "\n", "\r\n") + "\r\nEnd of review."} {
 		if _, err := parseAdviserCritique(output, round, "critic", true); err != nil {
 			t.Fatalf("reject valid critique: %v", err)
+		}
+	}
+	// Subprocess critics: Cursor glues prose to the fence; Lana labels it json.
+	jsonFenced := "```json\n" + valid + "\n```"
+	for _, output := range []string{"I'll check the proposal.```agents-critique\n" + valid + "\n```", jsonFenced} {
+		if _, err := parseAdviserCritique(output, round, "critic", false); err != nil {
+			t.Fatalf("reject subprocess critique %q: %v", output, err)
+		}
+	}
+	for _, output := range []string{jsonFenced + "\n" + jsonFenced, fenced + "\n" + fenced, "```json\n" + valid} {
+		if _, err := parseAdviserCritique(output, round, "critic", false); err == nil {
+			t.Fatalf("accepted ambiguous critique %q", output)
 		}
 	}
 	for _, output := range []string{"looks good", "{", fenced + "\nFraming prose\n" + fenced, strings.TrimSuffix(fenced, "\n```"),
@@ -427,7 +450,10 @@ func TestAdviserSubprocessFilesystemBoundary(t *testing.T) {
 		fmt.Fprintf(&script, "(printf mutated > %s) 2>/dev/null && exit 71\n", shellQuote(path))
 	}
 	fmt.Fprintf(&script, "printf cache > %s || exit 72\n", shellQuote(marker))
-	script.WriteString("printf scratch > relative.txt || exit 73\n")
+	// Advisers start in the workspace: they can read it but not write to it.
+	script.WriteString("[ \"$(cat clean)\" = original ] || exit 73\n")
+	script.WriteString("(printf mutated > relative.txt) 2>/dev/null && exit 74\n")
+	script.WriteString("printf scratch > \"$TMPDIR/relative.txt\" || exit 75\n")
 	script.WriteString("printf 'proposal only'\n")
 	fakeBin := t.TempDir()
 	fakeCodex := filepath.Join(fakeBin, "codex")
@@ -570,5 +596,17 @@ func TestAdviserSandboxStartupFailureLeavesHTTPAvailable(t *testing.T) {
 	}
 	if result := adviserAsk(t, e, "test"); result.Proposal != "HTTP proposal" || result.Scored {
 		t.Fatalf("HTTP fallback: %+v", result)
+	}
+}
+
+func TestLanaSettingsParse(t *testing.T) {
+	e := adviserTestEnv(t, "settings:\n  lana_model: lana-1\n  lana_reasoning: high\nroles:\n  adviser:\n    - lana\n    - provider: codex\n      model: Test\n")
+	cfg, err := readConfig(e.cwd)
+	if err != nil || cfg.Settings.LanaModel != "lana-1" || cfg.Settings.LanaReasoning != "high" {
+		t.Fatalf("lana settings: %+v %v", cfg.Settings, err)
+	}
+	a, err := resolveAdviserInvocation(cfg, roleConfig{Provider: "lana"})
+	if err != nil || a.ID != "lana/lana-1?reasoning=high" || !validRatedAdviser(a.adviserIdentity) {
+		t.Fatalf("lana adviser identity: %+v %v", a, err)
 	}
 }
